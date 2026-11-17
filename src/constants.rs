@@ -1,5 +1,5 @@
 static SCREEN_DIMENTIONS: [i32; 2] = [1920 / 2, 1200 / 2];
-pub static DIMENTIONS: [i32; 2] = [60, 40];
+pub static DIMENTIONS: [i32; 2] = [40, 40];
 //        [SCREEN_DIMENTIONS[0] / 10, SCREEN_DIMENTIONS[1] / 10];
 pub static MOVE_SPEED: f64 = 1.0;
 

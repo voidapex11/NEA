@@ -30,7 +30,10 @@ class Ant:
         y = 0
         wait_left = 0
         wait_max = 1
+
+        # negative as normal ants should move away
         trail_conc = -1.0
+        
         def __init__(self, x:float, y:float):
                 self.x = float(x)
                 self.y = float(y)
@@ -259,13 +262,14 @@ class RenderState(State):
 
 
 def draw_pheromones(ants,pheromones,k):
-        draw = False
+        draw = 0==1
         out = ""
         count = 0
-        for row in pheromones:
+        for x in range(len(pheromones[0])):
                 if count > k+1:
                         pass#break
-                for item in row:
+                for y in range(len(pheromones)):
+                        item = pheromones[y][x]
                         if item!=0.0 and draw:
                                 out+=str(abs(int(item*10)))[0]
                         else:
@@ -275,7 +279,7 @@ def draw_pheromones(ants,pheromones,k):
         lines = [list(line) for line in out.splitlines()]
         for ant in ants:
                 try:
-                        lines[int(ant.x)][int(ant.y)] = "#"
+                        lines[int(ant.y)][int(ant.x)] = "#"
                 except Exception as e:
                        print(e)
         
@@ -286,8 +290,8 @@ def draw_pheromones(ants,pheromones,k):
         print(out + "\n")
 
 def decay(pheromones):
-        for x in range(len(pheromones)):
-                for y in range(len(pheromones[0])):
+        for x in range(len(pheromones[0])):
+                for y in range(len(pheromones)):
                         value =pheromones[x][y]
                         if value!=0:
                                 pheromones[x][y]/=1.01
@@ -298,25 +302,36 @@ def get_random_point():
 
 if __name__ == "__main__":
         import nea, time
+        clock =  pygame.time.Clock()
         pheromones = nea.init_pheromones()
         walls = []
         shift = 12
         
         #ants = [Ant(shift,shift) for i in range(8)]
-        ants = [Ant(get_random_point()[1],get_random_point()[0]) for i in range(6)]
+        ants = [Ant(get_random_point()[1],get_random_point()[0]) for i in range(1)]
         #print([ant.__dict__ for ant in ants])
         #exit(0)
         k=500_000
+
         #ants,pheromones = nea.tick_n(k,ants,walls,pheromones)
         #exit(0)
+        
         for i in range(k):
-                #print([ant.__dict__ for ant in ants])
-                ants,pheromones=nea.tick_n(1,ants,walls,pheromones)
-                ants= [Ant.into(x) for x in ants]
-                #print(123456789)
-                draw_pheromones(ants, pheromones,k)
-                #time.sleep(60/60/60)
-                
+                try:
+                        ants,pheromones=nea.tick_n(1,ants,walls,pheromones)
+                        ants= [Ant.into(x) for x in ants]
+                        #print([ant.__dict__ for ant in ants])
+                        #print(123456789)
+                        draw_pheromones(ants, pheromones,k)
+                        #clock.tick(60)
+                except:
+                        break
+                        #time.sleep(1)
+                        try:
+                                while True:
+                                        pass
+                        except:
+                                pass
                 #if i%2 == 0:
                 #        pheromones=decay(pheromones)
 

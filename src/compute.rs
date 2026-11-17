@@ -13,7 +13,7 @@ use std::time::SystemTime;
 /// to prevent floating point errors in tests
 fn round_float(x: f64) -> f64 {
         let factor = 2.0_f64.powi(16);
-        (x * factor).round() / factor
+        (x * factor).round_ties_even() / factor
 }
 
 fn place_pheremones(
@@ -69,15 +69,29 @@ fn compute_ant_directions(
                 let (ant, points) = pair;
                 rayon::iter::repeat(ant).zip(points)
         });
-        let filtered_ant_point_pairs =
+        
+        /*let old_filtered_ant_point_pairs =
                 ant_point_pairs.map(|ant_iter| {
                         ant_iter.filter(|pair| {
                                 let (ant, p) = pair;
                                 let (p_x, p_y, _) =
                                         (p[0], p[1], p[2]);
-                                !is_oob((p_x + ant.x).round(), (p_y + ant.y).round())
+                                !is_oob((p_x + ant.x).round_ties_even(), (p_y + ant.y).round_ties_even())
                         })
-                });
+                });*/
+
+        let filtered_ant_point_pairs = ant_point_pairs.map(|ant_iter| {
+                ant_iter.map(|pair| {
+                        let (ant,p) = pair;
+                        let (p_x,p_y, mut magnitude) =(p[0],p[1],p[2]);
+                        if is_oob((p_x + ant.x).round_ties_even(), (p_y + ant.y).round_ties_even()) {
+                                // magnitude should never be = 0
+                                magnitude = ant.trail_conc.signum()*1.0;// /magnitude;
+                        }
+                        (ant, [p_x,p_y,magnitude])
+                })
+        });
+
         let pairs_absolute_value_cords = filtered_ant_point_pairs
                 .map(|ant_iter| {
                         ant_iter.map(|pair| {
@@ -102,6 +116,7 @@ fn compute_ant_directions(
                                         .sum::<f64>(),
                         )
                 });
+        
         let ajusted_values =
                 pairs_with_sum.map(|ant_iter_w_sum| {
                         let (ant_iter, s) = ant_iter_w_sum;
@@ -122,24 +137,28 @@ fn compute_ant_directions(
                                         }
                                         
                                         let mut angle:f64 = 0.0;
+                                        let mut old_value = f64::NAN;
+                                        if !is_oob(p[0],p[1]) {
+                                                old_value = old[p[0]
+                                                        as usize]
+                                                        [p[1]
+                                                                as usize];
+                                        } else {
+                                                old_value = 1.0;
+                                        }
 
                                         if dx.is_normal() {
                                                 angle = (dy/dx).atan();
                                                 (
                                                 angle.cos(),
                                                 angle.sin(),
-                                                p[2] / *sum * old[p[0]
-                                                as usize]
-                                                [p[1]
-                                                        as usize]
+                                                p[2] / *sum * old_value
                                                 )
                                         } else if dx==0.0 {
                                                 (
                                                         0.0,
                                                         dy.signum(),
-                                                        p[2] / *sum * old[p[0]
-                                                                as usize]
-                                                                [p[1]as usize]
+                                                        p[2] / *sum * old_value
                                                 )
                                         } else {
                                                 (0.0,0.0,0.0)
@@ -167,26 +186,41 @@ fn compute_ant_directions(
                                 *sy += pending_change_y;
                         }
                 });
-
-                let angle = (*(sy.borrow()) / *(sx.borrow())).atan();
+                
+                let angle = (
+                        (
+                                (*(sy.borrow())) / (*(sx.borrow()))
+                        ).atan()
+                );
                 if angle.is_normal() {
                         (angle.cos(), angle.sin())
+                } else if angle==0.0 {
+                        (1.0,0.0)
+                } else if *sx.borrow()==0.0 {
+                        (0.0,(*sy.borrow()).signum())
                 } else {
                         (f64::NAN,f64::NAN)
                 }
         });
+        
         ants.iter_mut()
                 .zip(
                         velocity_vectors.collect::<Vec<(f64,f64)>>()
                 )
                 .map(|pair| {
                         let (ant, (vx, vy)) = pair;
-                        let momentum = 2.0_f64.powi(8);
-                        if !vx.is_nan() {
-                                ant.vx = (vx+momentum*ant.vx)/(momentum+1.0);
+
+                        let momentum = 2.0_f64.powi(0);
+                        let new_vx = (vx+(momentum-1.0)*ant.vx)/(momentum);
+                        let new_vy = (vy+(momentum-1.0)*ant.vy)/(momentum);
+
+                        let magnitude = dbg!((new_vx.powi(2)+new_vy.powi(2)).sqrt());
+                        
+                        if !new_vx.is_nan() {
+                                ant.vx = new_vx/magnitude;
                         }
                         if !vy.is_nan() {
-                                ant.vy = (vy+momentum*ant.vy)/(momentum+1.0);
+                                ant.vy = new_vy/magnitude;
                         }
                         ant.clone()
                 })
