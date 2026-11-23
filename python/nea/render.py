@@ -6,7 +6,7 @@ import random
 import pygame
 from constants import *
 from state import State
-
+import nea
 
 def draw_rect(surface, colour, rect):
         pygame.draw.rect(surface, colour, rect)
@@ -28,22 +28,28 @@ def points_to_rect(point_a, point_b):
 class Ant:
         x = 0
         y = 0
-        wait_left = 0
-        wait_max = 1
+        wait_max = 0
+        wait_left = wait_max
+        flag = (0,0)
+        flag_timer = 0
+        state = nea.AntState.SearchingForFood
 
         # negative as normal ants should move away
-        trail_conc = -1.0
+        trail_conc = 1.0
         
         def __init__(self, x:float, y:float):
                 self.x = float(x)
                 self.y = float(y)
+                #self.x = 20.5
+                #self.y = 20.0
+                
 
-                angle = random.random()*math.pi
+                angle = random.random()*2*math.pi
                 #angle = math.pi/180*45
                 self.vx = math.cos(angle)
                 self.vy = math.sin(angle)
-                #self.vx = float(0.0)
-                #self.vy = float(0.0)
+                #self.vx = 0.0
+                #self.vy = 1.0
                 #self.trail_conc = float(1.0)
         
         """Converts a dictionary into an ant. Assumes valid inputs."""
@@ -262,7 +268,7 @@ class RenderState(State):
 
 
 def draw_pheromones(ants,pheromones,k):
-        draw = 0==1
+        draw = 1==1
         out = ""
         count = 0
         for x in range(len(pheromones[0])):
@@ -279,7 +285,11 @@ def draw_pheromones(ants,pheromones,k):
         lines = [list(line) for line in out.splitlines()]
         for ant in ants:
                 try:
-                        lines[int(ant.y)][int(ant.x)] = "#"
+                        if ant.wait_left==0:
+                                char = "@"
+                        else:
+                                char = "#"
+                        lines[int(ant.y)][int(ant.x)] = char
                 except Exception as e:
                        print(e)
         
@@ -302,6 +312,8 @@ def get_random_point():
 
 if __name__ == "__main__":
         import nea, time
+        nea.init_logging()
+        
         clock =  pygame.time.Clock()
         pheromones = nea.init_pheromones()
         walls = []
@@ -315,16 +327,17 @@ if __name__ == "__main__":
 
         #ants,pheromones = nea.tick_n(k,ants,walls,pheromones)
         #exit(0)
-        
         for i in range(k):
                 try:
                         ants,pheromones=nea.tick_n(1,ants,walls,pheromones)
                         ants= [Ant.into(x) for x in ants]
                         #print([ant.__dict__ for ant in ants])
+                        #input()
                         #print(123456789)
                         draw_pheromones(ants, pheromones,k)
-                        #clock.tick(60)
-                except:
+                        clock.tick(20)
+                except Exception as e:
+                        print(e)
                         break
                         #time.sleep(1)
                         try:

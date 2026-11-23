@@ -5,6 +5,7 @@ use std::cell::RefCell;
 
 
 #[derive(FromPyObject)]
+#[derive(Debug)]
 pub struct Wall {
         x: i32,
         y: i32

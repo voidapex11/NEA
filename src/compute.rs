@@ -8,14 +8,27 @@ use std::vec;
 use pyo3::prelude::*;
 use pyo3::types::PyInt;
 use rayon::prelude::*;
+use rand::prelude::*;
+use tracing::trace;
+use tracing_subscriber::field::debug;
+use tracing_subscriber::filter;
 use std::time::SystemTime;
+
+// logging
+use std::fs::File;
+use tracing_subscriber::{fmt, EnvFilter, Registry,prelude::*};
+use tracing_appender::non_blocking;
+use tracing::{Level, debug,info,warn,error, event, instrument};
+
 /// rounds off floating point numbers to the nearest 1/2^16
 /// to prevent floating point errors in tests
+#[instrument(level = "trace")]
 fn round_float(x: f64) -> f64 {
         let factor = 2.0_f64.powi(16);
         (x * factor).round_ties_even() / factor
 }
 
+#[instrument(skip_all,level = "trace")]
 fn place_pheremones(
         ants: Vec<ant::Ant>,
         old: [[f64; constants::DIMENTIONS[0] as usize];
@@ -29,6 +42,7 @@ fn place_pheremones(
         return *(new.lock().unwrap());
 }
 
+#[instrument(skip(new),level = "trace")]
 fn place_pheremone(
         ant: &ant::Ant,
         new: Arc<Mutex<[[f64; constants::DIMENTIONS[0] as usize];
@@ -39,6 +53,7 @@ fn place_pheremone(
 }
 
 /// validate if a point is out of bounds
+#[instrument(level = "trace")]
 pub fn is_oob(x: f64, y: f64) -> bool {
         // index of dimentions is correct, its this way because of how indexing works with type def.
         if x < 0. || (constants::DIMENTIONS[1]-1) < x.floor() as i32 {
@@ -52,12 +67,31 @@ pub fn is_oob(x: f64, y: f64) -> bool {
 
 
 /// ticks the pathfinding for a vector of ants
+#[instrument(skip_all,level = "trace")]
 fn compute_ant_directions(
         mut ants: Vec<ant::Ant>,
         old: [[f64; constants::DIMENTIONS[0] as usize];
                 constants::DIMENTIONS[1] as usize],
 ) -> Vec<ant::Ant> {
-        let binding = ants.clone();
+
+
+        let binding: Vec<ant::Ant> = ants.clone()
+                .par_iter()
+                .filter(|ant| ant.wait_left<=0)
+                .cloned()
+                .map(|mut ant| {
+                        ant.wait_left=ant.wait_max;
+                        ant
+                }).collect();
+        let unbound_ants: Vec<ant::Ant> = ants.clone()
+                .par_iter()
+                .filter(|ant| ant.wait_left>0)
+                .cloned()
+                .map(|mut ant| {
+                        ant.wait_left -= 1;
+                        ant
+                }).collect();
+
         let ants_with_points = binding
                 .par_iter()
                 .zip(rayon::iter::repeat_n(
@@ -84,9 +118,10 @@ fn compute_ant_directions(
                 ant_iter.map(|pair| {
                         let (ant,p) = pair;
                         let (p_x,p_y, mut magnitude) =(p[0],p[1],p[2]);
-                        if is_oob((p_x + ant.x).round_ties_even(), (p_y + ant.y).round_ties_even()) {
+                        if is_oob((p_x + ant.x).round_ties_even(), (p_y + ant.y).round_ties_even()) { 
                                 // magnitude should never be = 0
-                                magnitude = ant.trail_conc.signum()*1.0;// /magnitude;
+                                // magnitude = -magnitude*10.0_f64.powi(9);
+                                magnitude = magnitude*10.0_f64.powi(9);
                         }
                         (ant, [p_x,p_y,magnitude])
                 })
@@ -144,27 +179,26 @@ fn compute_ant_directions(
                                                         [p[1]
                                                                 as usize];
                                         } else {
-                                                old_value = 1.0;
+                                                // this is breaking something
+                                                // p[2] = 1.0
                                         }
 
-                                        if dx.is_normal() {
+                                        if dx !=0.0 {
                                                 angle = (dy/dx).atan();
                                                 (
                                                 angle.cos(),
                                                 angle.sin(),
                                                 p[2] / *sum * old_value
                                                 )
-                                        } else if dx==0.0 {
+                                        } else {
                                                 (
                                                         0.0,
                                                         dy.signum(),
-                                                        p[2] / *sum * old_value
+                                                        -p[2] / *sum * old_value
                                                 )
-                                        } else {
-                                                (0.0,0.0,0.0)
-                                        } 
+                                        }
                                 },
-                        ).filter(|p|(*p).2!=0.0)
+                        ).filter(|point|(*point).2!=0.0)
                 });
 
         let velocity_vectors = ajusted_values.map(|ant_iter| {
@@ -187,11 +221,8 @@ fn compute_ant_directions(
                         }
                 });
                 
-                let angle = (
-                        (
-                                (*(sy.borrow())) / (*(sx.borrow()))
-                        ).atan()
-                );
+                let angle = (*(sy.borrow())) / (*(sx.borrow()))
+                                .atan();
                 if angle.is_normal() {
                         (angle.cos(), angle.sin())
                 } else if angle==0.0 {
@@ -209,12 +240,11 @@ fn compute_ant_directions(
                 )
                 .map(|pair| {
                         let (ant, (vx, vy)) = pair;
-
                         let momentum = 2.0_f64.powi(0);
                         let new_vx = (vx+(momentum-1.0)*ant.vx)/(momentum);
                         let new_vy = (vy+(momentum-1.0)*ant.vy)/(momentum);
 
-                        let magnitude = dbg!((new_vx.powi(2)+new_vy.powi(2)).sqrt());
+                        let magnitude = ((new_vx.powi(2)+new_vy.powi(2)).sqrt());
                         
                         if !new_vx.is_nan() {
                                 ant.vx = new_vx/magnitude;
@@ -223,10 +253,11 @@ fn compute_ant_directions(
                                 ant.vy = new_vy/magnitude;
                         }
                         ant.clone()
-                })
+                }).chain(unbound_ants)
                 .collect::<Vec<ant::Ant>>()
 }
 
+#[instrument(skip(walls), level = "trace")]
 fn move_ant_by_n(
         mut ant: ant::Ant,
         walls: [[bool; constants::DIMENTIONS[0] as usize];
@@ -342,12 +373,14 @@ fn move_ant_by_n(
         ant.clone()
 }
 
+#[instrument(skip(walls),level = "trace")]
 fn move_ants_by_n(
         mut ants: Vec<ant::Ant>,
         walls: [[bool; constants::DIMENTIONS[0] as usize];
                 constants::DIMENTIONS[1] as usize],
         n: f64,
 ) -> Vec<ant::Ant> {
+        info!("{:?}",ants);
         let new_cords = ants
                 .iter_mut()
                 .map(|ant| move_ant_by_n(ant.clone(), walls, n));
@@ -363,11 +396,12 @@ ant: ant::Ant
         println!("before");
         let int: i32 = dbg!(py_int).extract(py)?;
         println!("{} {:?}",int, ant);
-        assert_eq!(ant,ant::Ant {x:1.,y:1.,vx:0.,vy:0.,trail_conc:1.,wait_left:0, wait_max:5});
+        assert_eq!(ant,ant::Ant::init_from(1.,1.,0.,0.,1.,0, 5));
         Ok(ant)
 }
 
 #[pyfunction]
+#[instrument(level = "trace")]
 pub fn init_pheromones() -> PyResult<Vec<Vec<f64>>> {
         Ok(vec![
                 vec![
@@ -378,12 +412,58 @@ pub fn init_pheromones() -> PyResult<Vec<Vec<f64>>> {
 }
 
 #[pyfunction]
+#[instrument(level = "trace")]
+pub fn init_logging() {
+        
+        
+        let file = File::create("app.log").expect("Failed to create log file");
+        
+
+        let filter = EnvFilter::try_from_default_env()
+                .unwrap_or_else(
+                        |_|
+                        EnvFilter::new(
+                                "info"
+                        ));
+        
+        let std_out_log = tracing_subscriber::fmt::layer()
+                .with_file(true)
+                
+                .with_line_number(true)
+                .pretty();
+
+        let file_log = tracing_subscriber::fmt::layer()
+                //.json()
+                .with_span_events(tracing_subscriber::fmt::format::FmtSpan::ACTIVE)
+                .with_file(true)
+                .with_line_number(true)
+                //.with_writer(std::io::stderr);
+                .with_writer(Arc::new(file));
+                //.flatten_event(true)
+        let thing = tracing_subscriber::registry()
+                .with(std_out_log
+                        .with_filter(filter::LevelFilter::WARN)
+                        .and_then(file_log)
+                        .with_filter(filter)
+        )
+        .try_init().expect("failed to set logger");
+        info!("init-ed logging {:?}",thing);
+
+}
+
+#[pyfunction]
+#[instrument(skip(vec_walls,vec_pheromones),level = "trace")]
 pub fn tick_n(
         n:i32,
         mut ants: Vec<ant::Ant>,
         vec_walls: Vec<wall::Wall>,
         vec_pheromones: Vec<Vec<f64>>
 ) -> PyResult<(Vec<ant::Ant>,Vec<Vec<f64>>)> {
+        if !tracing::dispatcher::has_been_set() {
+                init_logging();
+                println!("1");
+        }
+        
         let walls = wall::walls_to_mask(vec_walls);
         let mut pheromones: [[f64; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize] = vec_pheromones
                 .iter()
@@ -402,6 +482,7 @@ pub fn tick_n(
                 .collect()))
 }
 
+#[instrument(skip(walls,vec_pheromones),level = "trace")]
 pub fn tick(
         mut ants: Vec<ant::Ant>,
         walls: [[bool; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize],
@@ -426,7 +507,46 @@ pub fn tick(
                         }
                         ant
                 }
-        ).collect();
+        )
+        .map(
+                |mut ant| {
+                        if ant.state == ant::AntState::MovingAwayFromFlag {
+                                let (x,y) = ant.flag;
+                                let (dx,dy) = (x-ant.x,y-ant.y);
+                                let angle = (dy/dx).atan();
+                                ant.vx = angle.cos();
+                                ant.vy = angle.sin();
+                        }
+                        ant
+                }
+        )
+        // correct if bad times
+        .map(|mut ant| {
+                if ant.flag_timer!=0 {
+                        ant.flag_timer-=0;
+                        return ant;
+                }
+                ant.flag_timer = constants::FLAG_WAIT;
+                if ant.state==ant::AntState::MovingAwayFromFlag {
+                        // change when food is added
+                        ant.state = ant::AntState::SearchingForFood;
+                        return ant;
+                }
+
+                let (x,y) = ant.flag;
+                let (dx,dy) = (x-ant.x,y-ant.y);
+                let distance = ((dx).powi(2) + (dy).powi(2)).sqrt();
+                if distance < 4.0 {
+                        ant.state = ant::AntState::MovingAwayFromFlag;
+                        let angle = (dy/dx).atan()+rand::random_range(-std::f64::consts::PI/8.0..std::f64::consts::PI/0.8);
+                        ant.vx = angle.cos();
+                        ant.vy = angle.sin();
+                        // dont path and instead roll out in a different direction for a bit
+                } else {
+                        ant.flag= (ant.x,ant.y);
+                };
+                ant
+        }).collect();
         
         // problem
         ants = move_ants_by_n(ants, walls, constants::MOVE_SPEED);
@@ -576,11 +696,11 @@ mod tests {
                         wait_left:0,
                         wait_max:5
                 };
-                let result = dbg!(move_ant_by_n(
-                        dbg!(ant.clone()),
+                let result = move_ant_by_n(
+                        ant.clone(),
                         walls,
                         n
-                ));
+                );
                 assert_eq!(round_float(result.x), 1.5);
                 assert_eq!(round_float(result.y), 1.5);
                 assert_eq!(

@@ -15,6 +15,10 @@ mod nea {
         use super::compute::init_pheromones;
         #[pymodule_export]
         use super::constants::get_dimensions;
+        #[pymodule_export]
+        use super::ant::AntState;
+        #[pymodule_export]
+        use super::compute::init_logging;
 
         /// Formats the sum of two numbers as string.
         #[pyfunction]
