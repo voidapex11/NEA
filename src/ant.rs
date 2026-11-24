@@ -2,7 +2,7 @@ use crate::{compute::is_oob, constants};
 use pyo3::prelude::*;
 
 #[pyclass(from_py_object)]
-#[derive(Clone,Debug,PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum AntState {
         SearchingForFood,
         SearchingForNest,
@@ -20,7 +20,7 @@ pub struct Ant {
         pub wait_max: i32,
         pub flag: (f64, f64),
         pub flag_timer: i32,
-        pub state: AntState
+        pub state: AntState,
 }
 
 //#[pymethods]
@@ -32,7 +32,7 @@ impl Ant {
                 vy: f64,
                 trail_conc: f64,
                 wait_left: i32,
-                wait_max: i32 
+                wait_max: i32,
         ) -> Ant {
                 Ant {
                         x: x,
@@ -42,9 +42,9 @@ impl Ant {
                         trail_conc: trail_conc,
                         wait_left: wait_left,
                         wait_max: wait_max,
-                        flag: (-999.0,-999.0),
+                        flag: (-999.0, -999.0),
                         flag_timer: constants::FLAG_WAIT,
-                        state: AntState::SearchingForFood
+                        state: AntState::SearchingForFood,
                 }
         }
 

@@ -276,7 +276,7 @@ def draw_pheromones(ants,pheromones,k):
                         pass#break
                 for y in range(len(pheromones)):
                         item = pheromones[y][x]
-                        if item!=0.0 and draw:
+                        if item>0.01 and draw:
                                 out+=str(abs(int(item*10)))[0]
                         else:
                                 out+="."
@@ -312,21 +312,27 @@ def get_random_point():
 
 if __name__ == "__main__":
         import nea, time
-        nea.init_logging()
         
         clock =  pygame.time.Clock()
         pheromones = nea.init_pheromones()
         walls = []
         shift = 12
         
-        #ants = [Ant(shift,shift) for i in range(8)]
-        ants = [Ant(get_random_point()[1],get_random_point()[0]) for i in range(1)]
+        #ant = Ant(10,0)
+        #ant.vx = -0.9999419617420912
+        #ant.vy = 0.010773724860899855
+        #ants = [ant]
+
+        ants = [Ant(get_random_point()[1],get_random_point()[0]) for i in range(6)]
+        nea.init_logging(ants)
         #print([ant.__dict__ for ant in ants])
         #exit(0)
         k=500_000
 
         #ants,pheromones = nea.tick_n(k,ants,walls,pheromones)
         #exit(0)
+        #ants,pheromones=nea.tick_n(275,ants,walls,pheromones)
+        #ants= [Ant.into(x) for x in ants]
         for i in range(k):
                 try:
                         ants,pheromones=nea.tick_n(1,ants,walls,pheromones)

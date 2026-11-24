@@ -1,24 +1,24 @@
 use crate::ant;
 use crate::constants;
 use crate::wall;
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::{Arc,Mutex};
-use std::vec;
 use pyo3::prelude::*;
 use pyo3::types::PyInt;
-use rayon::prelude::*;
 use rand::prelude::*;
+use rayon::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+use std::vec;
 use tracing::trace;
 use tracing_subscriber::field::debug;
 use tracing_subscriber::filter;
-use std::time::SystemTime;
 
 // logging
 use std::fs::File;
-use tracing_subscriber::{fmt, EnvFilter, Registry,prelude::*};
+use tracing::{debug, error, event, info, instrument, warn, Level};
 use tracing_appender::non_blocking;
-use tracing::{Level, debug,info,warn,error, event, instrument};
+use tracing_subscriber::{fmt, prelude::*, EnvFilter, Registry};
 
 /// rounds off floating point numbers to the nearest 1/2^16
 /// to prevent floating point errors in tests
@@ -28,7 +28,7 @@ fn round_float(x: f64) -> f64 {
         (x * factor).round_ties_even() / factor
 }
 
-#[instrument(skip_all,level = "trace")]
+#[instrument(skip_all, level = "debug")]
 fn place_pheremones(
         ants: Vec<ant::Ant>,
         old: [[f64; constants::DIMENTIONS[0] as usize];
@@ -42,90 +42,174 @@ fn place_pheremones(
         return *(new.lock().unwrap());
 }
 
-#[instrument(skip(new),level = "trace")]
+#[instrument(skip(new), level = "trace")]
 fn place_pheremone(
         ant: &ant::Ant,
-        new: Arc<Mutex<[[f64; constants::DIMENTIONS[0] as usize];
-                constants::DIMENTIONS[1] as usize]>>,
+        new: Arc<
+                Mutex<
+                        [[f64; constants::DIMENTIONS[0] as usize];
+                                constants::DIMENTIONS[1] as usize],
+                >,
+        >,
 ) {
-        (*new.lock().unwrap())[ant.x.floor() as usize][ant.y.floor() as usize] +=
-                ant.trail_conc;
+        (*new.lock().unwrap())[ant.x.floor() as usize]
+                [ant.y.floor() as usize] += ant.trail_conc;
 }
 
 /// validate if a point is out of bounds
 #[instrument(level = "trace")]
 pub fn is_oob(x: f64, y: f64) -> bool {
         // index of dimentions is correct, its this way because of how indexing works with type def.
-        if x < 0. || (constants::DIMENTIONS[1]-1) < x.floor() as i32 {
+        if x < 0.
+                || (constants::DIMENTIONS[1] - 1) < x.floor() as i32
+        {
                 return true;
         }
-        if y < 0. || (constants::DIMENTIONS[0]-1) < y.floor() as i32 {
+        if y < 0.
+                || (constants::DIMENTIONS[0] - 1) < y.floor() as i32
+        {
                 return true;
         }
         false
 }
 
+fn round_point(x:f64,y: f64) -> (usize,usize) {
+        (x.floor() as usize, y.floor() as usize)
+}
+
+#[instrument(level = "debug", skip_all)]
+fn update_pheremones(
+        old: [[f64; constants::DIMENTIONS[0] as usize];
+                constants::DIMENTIONS[1] as usize],
+) -> 
+[[f64; constants::DIMENTIONS[0] as usize];constants::DIMENTIONS[1] as usize]
+{
+        // get iter of all points of pheromones        
+        let mut vec_ajusted_points = old.par_iter().enumerate().map(|n_lines| {
+                let (n, lines_ref) = n_lines;
+                lines_ref.par_iter()
+                .enumerate()
+                .map_with(n, 
+                        |x,y_mag_pair| {
+                                let (y,mag) = y_mag_pair;
+                                (x.clone(),y)
+                        })
+        })
+        .flatten()
+        // each point takes a copy of diffusion points
+        .map_with(
+                constants::DIFFUSION_POINTS, 
+                |points,x_y| {
+                let (x,y) = x_y;
+                let binding = points.clone();
+                let points_filtered = binding.par_iter()
+                .map_with(
+                        (x,y),
+                        |base_x_y,point|
+                {
+                        let (base_x,base_y) = base_x_y.clone();
+                        let (x,y,mag) = (point[0],point[1],point[2]);
+                        return (base_x as f64 +x,base_y as f64+y,mag)
+                })
+                .filter(|x_y_mag| {
+                        let (x,y,_) = x_y_mag;
+                        !is_oob(*x, *y)
+                });
+                let sum:f64 = points_filtered.clone().map(|x_y_mag|{
+                        let (_,_,mag) = x_y_mag;
+                        mag
+                })
+                .sum();
+                let new_magnitude: f64 = points_filtered.map_with(sum,
+                        |sum, x_y_mag|
+                        {
+                                let (x,y,mag) = x_y_mag;
+                                (x,y,mag/ *sum)
+                        })
+                .map(|x_y_mag|{
+                        let (x,y,mag) = x_y_mag;
+                        let (x_index, y_index) = round_point(x, y);
+                        mag* old[x_index][y_index]
+                }).sum();
+                (x,y,new_magnitude)
+        }).collect::<Vec<(usize,usize,f64)>>();
+        let mut new_points = old.clone();
+        vec_ajusted_points.iter().for_each(|point| {
+                let (x,y,magnitude) = point;
+                new_points[*x][*y]=*magnitude;
+        });
+        new_points
+}
 
 /// ticks the pathfinding for a vector of ants
-#[instrument(skip_all,level = "trace")]
+#[instrument(skip_all, level = "debug")]
 fn compute_ant_directions(
         mut ants: Vec<ant::Ant>,
         old: [[f64; constants::DIMENTIONS[0] as usize];
                 constants::DIMENTIONS[1] as usize],
 ) -> Vec<ant::Ant> {
-
-
-        let binding: Vec<ant::Ant> = ants.clone()
+        let binding: Vec<ant::Ant> = ants
+                .clone()
                 .par_iter()
-                .filter(|ant| ant.wait_left<=0)
+                .filter(|ant| ant.wait_left <= 0)
                 .cloned()
                 .map(|mut ant| {
-                        ant.wait_left=ant.wait_max;
+                        ant.wait_left = ant.wait_max;
                         ant
-                }).collect();
-        let unbound_ants: Vec<ant::Ant> = ants.clone()
+                })
+                .collect();
+        let unbound_ants: Vec<ant::Ant> = ants
+                .clone()
                 .par_iter()
-                .filter(|ant| ant.wait_left>0)
+                .filter(|ant| ant.wait_left > 0)
                 .cloned()
                 .map(|mut ant| {
                         ant.wait_left -= 1;
                         ant
-                }).collect();
+                })
+                .collect();
 
-        let ants_with_points = binding
-                .par_iter()
-                .zip(rayon::iter::repeat_n(
+        let ants_with_points =
+                binding.par_iter().zip(rayon::iter::repeat_n(
                         constants::PATHING_POINTS,
-                        ants.clone().len())
-        );
+                        ants.clone().len(),
+                ));
 
         let ant_point_pairs = ants_with_points.map(|pair| {
                 let (ant, points) = pair;
                 rayon::iter::repeat(ant).zip(points)
         });
-        
-        /*let old_filtered_ant_point_pairs =
-                ant_point_pairs.map(|ant_iter| {
-                        ant_iter.filter(|pair| {
-                                let (ant, p) = pair;
-                                let (p_x, p_y, _) =
-                                        (p[0], p[1], p[2]);
-                                !is_oob((p_x + ant.x).round_ties_even(), (p_y + ant.y).round_ties_even())
-                        })
-                });*/
 
-        let filtered_ant_point_pairs = ant_point_pairs.map(|ant_iter| {
-                ant_iter.map(|pair| {
-                        let (ant,p) = pair;
-                        let (p_x,p_y, mut magnitude) =(p[0],p[1],p[2]);
-                        if is_oob((p_x + ant.x).round_ties_even(), (p_y + ant.y).round_ties_even()) { 
-                                // magnitude should never be = 0
-                                // magnitude = -magnitude*10.0_f64.powi(9);
-                                magnitude = magnitude*10.0_f64.powi(9);
-                        }
-                        (ant, [p_x,p_y,magnitude])
+        /*let old_filtered_ant_point_pairs =
+        ant_point_pairs.map(|ant_iter| {
+                ant_iter.filter(|pair| {
+                        let (ant, p) = pair;
+                        let (p_x, p_y, _) =
+                                (p[0], p[1], p[2]);
+                        !is_oob((p_x + ant.x).round_ties_even(), (p_y + ant.y).round_ties_even())
                 })
-        });
+        });*/
+
+        let filtered_ant_point_pairs =
+                ant_point_pairs.map(|ant_iter| {
+                        ant_iter.map(|pair| {
+                                let (ant, p) = pair;
+                                let (p_x, p_y, mut magnitude) =
+                                        (p[0], p[1], p[2]);
+                                if is_oob(
+                                        (p_x + ant.x)
+                                                .round_ties_even(),
+                                        (p_y + ant.y)
+                                                .round_ties_even(),
+                                ) {
+                                        // magnitude should never be = 0
+                                        // magnitude = -magnitude*10.0_f64.powi(9);
+                                        magnitude = magnitude
+                                                * 10.0_f64.powi(9);
+                                }
+                                (ant, [p_x, p_y, magnitude])
+                        })
+                });
 
         let pairs_absolute_value_cords = filtered_ant_point_pairs
                 .map(|ant_iter| {
@@ -144,14 +228,13 @@ fn compute_ant_directions(
 
         let pairs_with_sum =
                 pairs_absolute_value_cords.map(|ant_iter| {
-                        
                         (
                                 ant_iter.clone(),
                                 ant_iter.map(|pair| pair.1[2])
                                         .sum::<f64>(),
                         )
                 });
-        
+
         let ajusted_values =
                 pairs_with_sum.map(|ant_iter_w_sum| {
                         let (ant_iter, s) = ant_iter_w_sum;
@@ -204,60 +287,69 @@ fn compute_ant_directions(
         let velocity_vectors = ajusted_values.map(|ant_iter| {
                 let sx = Rc::new(RefCell::new(0.0));
                 let sy = Rc::new(RefCell::new(0.0));
-                ant_iter.collect::<Vec<(f64,f64,f64)>>().iter().for_each(|triplet| {
-                        let (dx, dy, magnitude) = triplet;
-                        if *magnitude==0.0{
-                                return
-                        }
-                        let pending_change_x = dx * magnitude;
-                        let pending_change_y = dy * magnitude;
-                        {
-                                let mut sx = sx.borrow_mut();
-                                *sx += pending_change_x;
-                        }
-                        {
-                                let mut sy = sy.borrow_mut();
-                                *sy += pending_change_y;
-                        }
-                });
-                
-                let angle = (*(sy.borrow())) / (*(sx.borrow()))
-                                .atan();
+                ant_iter.collect::<Vec<(f64, f64, f64)>>()
+                        .iter()
+                        .for_each(|triplet| {
+                                let (dx, dy, magnitude) = triplet;
+                                if *magnitude == 0.0 {
+                                        return;
+                                }
+                                let pending_change_x =
+                                        dx * magnitude;
+                                let pending_change_y =
+                                        dy * magnitude;
+                                {
+                                        let mut sx = sx.borrow_mut();
+                                        *sx += pending_change_x;
+                                }
+                                {
+                                        let mut sy = sy.borrow_mut();
+                                        *sy += pending_change_y;
+                                }
+                        });
+
+                let angle =
+                        (*(sy.borrow())) / (*(sx.borrow())).atan();
                 if angle.is_normal() {
                         (angle.cos(), angle.sin())
-                } else if angle==0.0 {
-                        (1.0,0.0)
-                } else if *sx.borrow()==0.0 {
-                        (0.0,(*sy.borrow()).signum())
+                } else if angle == 0.0 {
+                        (1.0, 0.0)
+                } else if *sx.borrow() == 0.0 {
+                        (0.0, (*sy.borrow()).signum())
                 } else {
-                        (f64::NAN,f64::NAN)
+                        (f64::NAN, f64::NAN)
                 }
         });
-        
+
         ants.iter_mut()
-                .zip(
-                        velocity_vectors.collect::<Vec<(f64,f64)>>()
-                )
+                .zip(velocity_vectors.collect::<Vec<(f64, f64)>>())
                 .map(|pair| {
                         let (ant, (vx, vy)) = pair;
                         let momentum = 2.0_f64.powi(0);
-                        let new_vx = (vx+(momentum-1.0)*ant.vx)/(momentum);
-                        let new_vy = (vy+(momentum-1.0)*ant.vy)/(momentum);
+                        let new_vx = (vx
+                                + (momentum - 1.0) * ant.vx)
+                                / (momentum);
+                        let new_vy = (vy
+                                + (momentum - 1.0) * ant.vy)
+                                / (momentum);
 
-                        let magnitude = ((new_vx.powi(2)+new_vy.powi(2)).sqrt());
-                        
+                        let magnitude = ((new_vx.powi(2)
+                                + new_vy.powi(2))
+                        .sqrt());
+
                         if !new_vx.is_nan() {
-                                ant.vx = new_vx/magnitude;
+                                ant.vx = new_vx / magnitude;
                         }
                         if !vy.is_nan() {
-                                ant.vy = new_vy/magnitude;
+                                ant.vy = new_vy / magnitude;
                         }
                         ant.clone()
-                }).chain(unbound_ants)
+                })
+                .chain(unbound_ants)
                 .collect::<Vec<ant::Ant>>()
 }
 
-#[instrument(skip(walls), level = "trace")]
+#[instrument(skip(walls), level = "debug")]
 fn move_ant_by_n(
         mut ant: ant::Ant,
         walls: [[bool; constants::DIMENTIONS[0] as usize];
@@ -281,26 +373,25 @@ fn move_ant_by_n(
         let mut y_ok = false;
         if !is_oob(new_x, new_y) {
                 end_ok = !(walls[new_x.floor() as usize]
-                [new_y.floor() as usize]
-                || is_oob(new_x.floor(), new_y.floor()));
+                        [new_y.floor() as usize]
+                        || is_oob(new_x.floor(), new_y.floor()));
         }
         if !is_oob(new_x, ant.y) {
                 x_ok = !(walls[new_x.floor() as usize]
-                [ant.y.floor() as usize]
-                || is_oob(new_x.floor(), ant.y.floor()));
+                        [ant.y.floor() as usize]
+                        || is_oob(new_x.floor(), ant.y.floor()));
         }
         if !is_oob(ant.x, new_y) {
                 y_ok = !(walls[ant.x.floor() as usize]
-                [new_y.floor() as usize]
-                || is_oob(ant.x.floor(), new_y.floor()));
+                        [new_y.floor() as usize]
+                        || is_oob(ant.x.floor(), new_y.floor()));
         }
-        
-        
+
         if x_ok && y_ok && end_ok {
                 ant.x = new_x;
                 ant.y = new_y;
                 if ant.is_oob() {
-                        println!("bother {:?}",ant);
+                        println!("bother {:?}", ant);
                 }
                 return ant.clone();
         }
@@ -313,7 +404,7 @@ fn move_ant_by_n(
                 dx = ant.x.ceil() - ant.x;
         };
         if dx == 0. {
-                dx = ant.vx.abs()*n
+                dx = ant.vx.abs() * n
         }
 
         let mut dy = f64::NAN;
@@ -323,37 +414,34 @@ fn move_ant_by_n(
                 dy = ant.y.ceil() - ant.y;
         };
         if dy == 0. {
-                dy = ant.vy.abs()*n
+                dy = ant.vy.abs() * n
         }
         // time that can be moved in x and y
         let mut tx = (dx / ant.vx.abs());
         let mut ty = (dy / ant.vy.abs());
-        
-
 
         if tx.is_nan() {
-                tx = f64::INFINITY;//ant.vx;
+                tx = f64::INFINITY; //ant.vx;
         } else {
                 tx = tx.min(n)
         }
         if ty.is_nan() {
-                ty = f64::INFINITY;//ant.vy;
+                ty = f64::INFINITY; //ant.vy;
         } else {
                 tx = tx.min(n)
         }
-        
+
         let new_n = tx.min(ty);
-        
+
         let new_x = ant.x + ant.vx * new_n;
         let new_y = ant.y + ant.vy * new_n;
         if !is_oob(new_x, new_y) {
                 ant.x = new_x;
                 ant.y = new_y;
         }
-        
+
         // this is how it gets negative
         let remaining_n = n - new_n;
-        
 
         if !x_ok && (round_float(tx) <= round_float(ty)) {
                 ant.vx *= -1.0;
@@ -363,24 +451,20 @@ fn move_ant_by_n(
         };
 
         if remaining_n.abs() > 2.0_f64.powi(-16) {
-                ant = move_ant_by_n(
-                        ant,
-                        walls,
-                        remaining_n,
-                );
+                ant = move_ant_by_n(ant, walls, remaining_n);
         }
         //(tx,ty,dx,dy,ant,n,time) = dbg!((tx,ty,dx,dy,ant,n,SystemTime::now()));
         ant.clone()
 }
 
-#[instrument(skip(walls),level = "trace")]
+#[instrument(skip(walls), level = "debug")]
 fn move_ants_by_n(
         mut ants: Vec<ant::Ant>,
         walls: [[bool; constants::DIMENTIONS[0] as usize];
                 constants::DIMENTIONS[1] as usize],
         n: f64,
 ) -> Vec<ant::Ant> {
-        info!("{:?}",ants);
+        info!("{:?}", ants);
         let new_cords = ants
                 .iter_mut()
                 .map(|ant| move_ant_by_n(ant.clone(), walls, n));
@@ -389,46 +473,42 @@ fn move_ants_by_n(
 
 #[pyfunction]
 #[pyo3(name = "demo_function")]
-pub fn python_tick<'py>( py: Python<'py>,py_int: Py<PyInt>, 
-//py_ant: Bound<'py, PyAny>
-ant: ant::Ant
+pub fn python_tick<'py>(
+        py: Python<'py>,
+        py_int: Py<PyInt>,
+        //py_ant: Bound<'py, PyAny>
+        ant: ant::Ant,
 ) -> PyResult<ant::Ant> {
         println!("before");
         let int: i32 = dbg!(py_int).extract(py)?;
-        println!("{} {:?}",int, ant);
-        assert_eq!(ant,ant::Ant::init_from(1.,1.,0.,0.,1.,0, 5));
+        println!("{} {:?}", int, ant);
+        assert_eq!(
+                ant,
+                ant::Ant::init_from(1., 1., 0., 0., 1., 0, 5)
+        );
         Ok(ant)
 }
 
 #[pyfunction]
-#[instrument(level = "trace")]
+#[instrument(level = "debug")]
 pub fn init_pheromones() -> PyResult<Vec<Vec<f64>>> {
         Ok(vec![
-                vec![
-                        0.0;
-                        constants::DIMENTIONS[0] as usize
-                        ];
-                constants::DIMENTIONS[1] as usize])
+                vec![0.0; constants::DIMENTIONS[0] as usize];
+                constants::DIMENTIONS[1] as usize
+        ])
 }
 
 #[pyfunction]
-#[instrument(level = "trace")]
-pub fn init_logging() {
-        
-        
-        let file = File::create("app.log").expect("Failed to create log file");
-        
+#[instrument(level = "debug")]
+pub fn init_logging(ants: Vec<ant::Ant>) {
+        let file = File::create("app.log")
+                .expect("Failed to create log file");
 
         let filter = EnvFilter::try_from_default_env()
-                .unwrap_or_else(
-                        |_|
-                        EnvFilter::new(
-                                "info"
-                        ));
-        
+                .unwrap_or_else(|_| EnvFilter::new("info"));
+
         let std_out_log = tracing_subscriber::fmt::layer()
                 .with_file(true)
-                
                 .with_line_number(true)
                 .pretty();
 
@@ -439,63 +519,84 @@ pub fn init_logging() {
                 .with_line_number(true)
                 //.with_writer(std::io::stderr);
                 .with_writer(Arc::new(file));
-                //.flatten_event(true)
+        //.flatten_event(true)
         let thing = tracing_subscriber::registry()
                 .with(std_out_log
                         .with_filter(filter::LevelFilter::WARN)
                         .and_then(file_log)
-                        .with_filter(filter)
-        )
-        .try_init().expect("failed to set logger");
-        info!("init-ed logging {:?}",thing);
-
+                        .with_filter(filter))
+                .try_init()
+                .expect("failed to set logger");
+        info!("init-ed logging {:?}", ants);
 }
 
 #[pyfunction]
-#[instrument(skip(vec_walls,vec_pheromones),level = "trace")]
+#[instrument(skip(vec_walls, vec_pheromones), level = "debug")]
 pub fn tick_n(
-        n:i32,
+        n: i32,
         mut ants: Vec<ant::Ant>,
         vec_walls: Vec<wall::Wall>,
-        vec_pheromones: Vec<Vec<f64>>
-) -> PyResult<(Vec<ant::Ant>,Vec<Vec<f64>>)> {
+        vec_pheromones: Vec<Vec<f64>>,
+) -> PyResult<(Vec<ant::Ant>, Vec<Vec<f64>>)> {
         if !tracing::dispatcher::has_been_set() {
-                init_logging();
+                init_logging(ants.clone());
                 println!("1");
         }
-        
+
         let walls = wall::walls_to_mask(vec_walls);
-        let mut pheromones: [[f64; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize] = vec_pheromones
-                .iter()
-                .map(|x| (x.clone()).try_into().unwrap())
-                .collect::<Vec<[f64; constants::DIMENTIONS[0] as usize]>>()
-                .try_into().unwrap();
+        let mut pheromones: [[f64; constants::DIMENTIONS[0]
+                as usize];
+                constants::DIMENTIONS[1] as usize] =
+                vec_pheromones
+                        .iter()
+                        .map(|x| (x.clone()).try_into().unwrap())
+                        .collect::<Vec<
+                                [f64; constants::DIMENTIONS[0]
+                                        as usize],
+                        >>()
+                        .try_into()
+                        .unwrap();
 
         for i in 0..n {
-                (ants,pheromones)=tick(ants,walls,pheromones)?;
-        };
-                Ok((
+                (ants, pheromones) = tick(ants, walls, pheromones)?;
+        }
+        Ok((
                 ants,
-                pheromones.to_vec()
-                .iter()
-                .map(|arr|arr.to_vec())
-                .collect()))
+                pheromones
+                        .to_vec()
+                        .iter()
+                        .map(|arr| arr.to_vec())
+                        .collect(),
+        ))
 }
 
-#[instrument(skip(walls,vec_pheromones),level = "trace")]
+#[instrument(skip(walls, vec_pheromones), level = "trace")]
 pub fn tick(
         mut ants: Vec<ant::Ant>,
-        walls: [[bool; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize],
-        vec_pheromones: [[f64; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize],
-) -> PyResult<(Vec<ant::Ant>,[[f64; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize])> {
-        let mut pheromones: [[f64; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize] = vec_pheromones
-                .iter()
-                .map(|x| (x.clone()).try_into().unwrap())
-                .collect::<Vec<[f64; constants::DIMENTIONS[0] as usize]>>()
-                .try_into().unwrap();
+        walls: [[bool; constants::DIMENTIONS[0] as usize];
+                constants::DIMENTIONS[1] as usize],
+        vec_pheromones: [[f64; constants::DIMENTIONS[0] as usize];
+                constants::DIMENTIONS[1] as usize],
+) -> PyResult<(
+        Vec<ant::Ant>,
+        [[f64; constants::DIMENTIONS[0] as usize];
+                constants::DIMENTIONS[1] as usize],
+)> {
+        let mut pheromones: [[f64; constants::DIMENTIONS[0]
+                as usize];
+                constants::DIMENTIONS[1] as usize] =
+                vec_pheromones
+                        .iter()
+                        .map(|x| (x.clone()).try_into().unwrap())
+                        .collect::<Vec<
+                                [f64; constants::DIMENTIONS[0]
+                                        as usize],
+                        >>()
+                        .try_into()
+                        .unwrap();
 
         ants = compute_ant_directions(ants, pheromones);
-        
+        pheromones = update_pheremones(pheromones);
         pheromones = place_pheremones(ants.clone(), pheromones);
 
         // degrade
@@ -547,13 +648,11 @@ pub fn tick(
                 };
                 ant
         }).collect();
-        
+
         // problem
         ants = move_ants_by_n(ants, walls, constants::MOVE_SPEED);
 
-        Ok((
-                ants,
-                pheromones))
+        Ok((ants, pheromones))
 }
 
 #[cfg(test)]
@@ -572,11 +671,11 @@ mod tests {
                         vx: 0.,
                         vy: 0.,
                         trail_conc: 1.,
-                        wait_left:0,
-                        wait_max:5
+                        wait_left: 0,
+                        wait_max: 5,
                 };
                 place_pheremone(&ant, new.clone());
-                assert_eq!(new.borrow()[1][1],1.0)
+                assert_eq!(new.borrow()[1][1], 1.0)
         }
 
         #[test]
@@ -596,7 +695,9 @@ mod tests {
 
         #[test]
         fn compute_ant_directions_valid() {
-                let mut old = [[0.0; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize];
+                let mut old = [[0.0; constants::DIMENTIONS[0]
+                        as usize];
+                        constants::DIMENTIONS[1] as usize];
                 old[1 + 1][1 + 1] = 100.0;
                 //old[40][41] = 500.0;
                 let result = compute_ant_directions(
@@ -606,8 +707,8 @@ mod tests {
                                 vx: 0.,
                                 vy: 0.,
                                 trail_conc: 1.,
-                                wait_left:0,
-                                wait_max:5
+                                wait_left: 0,
+                                wait_max: 5,
                         }],
                         old,
                 );
@@ -623,7 +724,9 @@ mod tests {
 
         #[test]
         fn move_unobstructed() {
-                let mut walls = [[false; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize];
+                let mut walls = [[false; constants::DIMENTIONS[0]
+                        as usize];
+                        constants::DIMENTIONS[1] as usize];
                 let result = move_ant_by_n(
                         ant::Ant {
                                 x: 0.0,
@@ -631,8 +734,8 @@ mod tests {
                                 vx: 3.0_f64.sqrt() / 2.0,
                                 vy: 0.5,
                                 trail_conc: 1.,
-                                wait_left:0, 
-                                wait_max:5
+                                wait_left: 0,
+                                wait_max: 5,
                         },
                         walls,
                         2.0,
@@ -643,7 +746,9 @@ mod tests {
 
         #[test]
         fn move_obstructed_box() {
-                let mut walls = [[false; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize];
+                let mut walls = [[false; constants::DIMENTIONS[0]
+                        as usize];
+                        constants::DIMENTIONS[1] as usize];
                 walls[0][0] = true;
                 walls[0][1] = true;
                 walls[0][2] = true;
@@ -660,11 +765,10 @@ mod tests {
                         vx: angle.cos(),
                         vy: angle.sin(),
                         trail_conc: 1.,
-                        wait_left:0,
-                        wait_max:5
+                        wait_left: 0,
+                        wait_max: 5,
                 };
-                let result =
-                        move_ant_by_n(ant.clone(), walls, n);
+                let result = move_ant_by_n(ant.clone(), walls, n);
                 assert_eq!(round_float(result.x), 1.5);
                 assert_eq!(round_float(result.y), 1.5);
                 assert_eq!(
@@ -679,7 +783,9 @@ mod tests {
 
         #[test]
         fn move_bounce_corner() {
-                let mut walls = [[false; constants::DIMENTIONS[0] as usize]; constants::DIMENTIONS[1] as usize];
+                let mut walls = [[false; constants::DIMENTIONS[0]
+                        as usize];
+                        constants::DIMENTIONS[1] as usize];
                 walls[0][0] = true;
                 walls[0][1] = true;
                 walls[0][2] = true;
@@ -693,14 +799,10 @@ mod tests {
                         vx: angle.cos(),
                         vy: angle.sin(),
                         trail_conc: 1.,
-                        wait_left:0,
-                        wait_max:5
+                        wait_left: 0,
+                        wait_max: 5,
                 };
-                let result = move_ant_by_n(
-                        ant.clone(),
-                        walls,
-                        n
-                );
+                let result = move_ant_by_n(ant.clone(), walls, n);
                 assert_eq!(round_float(result.x), 1.5);
                 assert_eq!(round_float(result.y), 1.5);
                 assert_eq!(

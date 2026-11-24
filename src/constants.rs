@@ -79,7 +79,7 @@ fn main() {
                 let magnitude = <i32 as Into<f64>>::into(-x*x -y*y).exp();
                 points.push([x as f64,y as f64,magnitude]);
                 total+=magnitude;
-               
+
         }
     }
     println!("{} {:?}",total,points);
