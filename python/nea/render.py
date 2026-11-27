@@ -24,6 +24,8 @@ def points_to_rect(point_a, point_b):
         dimentions = (end[0] - start[0], end[1] - start[1])
         return pygame.Rect(start, dimentions)
 
+def sigmoid(x):
+        return 1/(1+math.exp(-x))
 
 class Ant:
         x = 0
@@ -110,17 +112,25 @@ class Wall:
 class RenderState(State):
         def __init__(self, program):
                 # todo
+                self.running = False
                 self.tool = 0
                 self.settings = program.settings
                 program.walls = [
                         Wall(wall) for wall in program.walls
                 ]
+                program.pheromones=nea.init_pheromones()
+                program.tick_counter = 0
 
         def tick(self, program):
                 self.draw(program)
+
                 for event in program.events:
                         self.process_event(program, event)
 
+                if self.running:
+                        program.ants,program.pheromones= tick_by(1, program.tick_counter, program.ants,program.walls,program.pheromones)
+                        program.tick_counter+=1
+                
                 if self.tool == 0:
                         if pygame.mouse.get_pressed()[0]:
                                 self.tick_draw_tool(program)
@@ -160,6 +170,8 @@ class RenderState(State):
                                         )
                                         - 1,
                                 )
+                        elif event.key == pygame.K_SPACE:
+                                self.running = not self.running
 
         def get_affected_by_tool(self, program):
                 x, y = self.get_mouse_grid_ref()
@@ -208,7 +220,9 @@ class RenderState(State):
 
         def draw(self, program):
                 # background
-                program.screen.fill((255, 255, 255))
+                #program.screen.fill((255, 255, 255))
+
+                self.draw_pheromones(program)
 
                 for wall in program.walls:
                         wall.draw(program.screen)
@@ -216,9 +230,33 @@ class RenderState(State):
                 for ant in program.ants:
                         ant.draw(program.screen)
 
+
                 self.draw_preview(program)
 
                 pygame.display.flip()
+        
+        def draw_pheromones(self,program):
+                for x in range(len(program.pheromones)):
+                        for y in range(len(program.pheromones[0])):
+                                self.draw_pheromone(program,x,y,program.pheromones[x][y])
+
+        def draw_pheromone(self, program,x,y,magnitude):
+                screen_width, screen_height = SCREEN_DIMENTIONS
+                width = screen_width / WIDTH
+                height = screen_height / HEIGHT
+                rect = pygame.Rect(
+                        width * x,
+                        height * y,
+                        width,
+                        height,
+                )
+
+                multiplier=1-(sigmoid(abs(magnitude))-0.5)*2
+                if 0<magnitude:
+                        base_color = (255,255*multiplier,255*multiplier)
+                else:
+                        base_color = (255*multiplier,255,255*multiplier)
+                draw_rect(program.screen, base_color, rect)
 
         def draw_preview(self, program):
                 surface = program.screen
@@ -267,7 +305,7 @@ class RenderState(State):
                         pygame.draw.rect(surface, BLACK, rect)
 
 
-def draw_pheromones(ants,pheromones,k):
+def text_draw_pheromones(ants,pheromones,k):
         draw = 1==1
         out = ""
         count = 0
@@ -310,6 +348,11 @@ def decay(pheromones):
 def get_random_point():
         return random.randint(0,WIDTH-1),random.randint(0,HEIGHT-1)
 
+def tick_by(n,clock,ants,walls,pheromones):
+        ants,pheromones=nea.tick_n(1,clock,ants,walls,pheromones)
+        ants= [Ant.into(x) for x in ants]
+        return ants, pheromones
+
 if __name__ == "__main__":
         import nea, time
         
@@ -317,13 +360,16 @@ if __name__ == "__main__":
         pheromones = nea.init_pheromones()
         walls = []
         shift = 12
-        
-        #ant = Ant(10,0)
-        #ant.vx = -0.9999419617420912
-        #ant.vy = 0.010773724860899855
-        #ants = [ant]
 
-        ants = [Ant(get_random_point()[1],get_random_point()[0]) for i in range(6)]
+        # bad behavior from this preset caused by COMPUTE_ANT_DIRECTIONS 
+        # the bad behavior starts at 275 ticks and 
+        # fishishes at 675 ticks
+        ant = Ant(10,0)
+        ant.vx = -0.9999419617420912
+        ant.vy = 0.010773724860899855
+        ants = [ant]
+
+        #ants = [Ant(get_random_point()[1],get_random_point()[0]) for i in range(6)]
         nea.init_logging(ants)
         #print([ant.__dict__ for ant in ants])
         #exit(0)
@@ -331,17 +377,21 @@ if __name__ == "__main__":
 
         #ants,pheromones = nea.tick_n(k,ants,walls,pheromones)
         #exit(0)
-        #ants,pheromones=nea.tick_n(275,ants,walls,pheromones)
-        #ants= [Ant.into(x) for x in ants]
-        for i in range(k):
+        start = 275
+        
+        ants,pheromones=tick_by(start,ants,walls,pheromones)
+        
+        for i in range(start, k):
                 try:
-                        ants,pheromones=nea.tick_n(1,ants,walls,pheromones)
-                        ants= [Ant.into(x) for x in ants]
+                        ants,pheromones=tick_by(1,i,ants,walls,pheromones)
                         #print([ant.__dict__ for ant in ants])
                         #input()
                         #print(123456789)
-                        draw_pheromones(ants, pheromones,k)
-                        clock.tick(20)
+                        text_draw_pheromones(ants, pheromones,k)
+                        print(i)
+                        if i == 675:
+                                break
+                        clock.tick(60)
                 except Exception as e:
                         print(e)
                         break

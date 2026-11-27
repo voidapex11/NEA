@@ -9,6 +9,13 @@ pub fn get_dimensions() -> PyResult<[i32; 2]> {
         return Ok(DIMENTIONS);
 }
 
+pub static COMPUTE_ANT_DIRECTIONS: bool = true; // default true
+pub static UPDATE_PHEREMONES: bool = true; // default true
+pub static ANT_PLACE_PHEREMONES: bool = true; // default true
+pub static DEGRADE_PHEROMONES: bool = false; // default false
+pub static MOVE_AWAY_FROM_FLAG: bool = false; // default false
+pub static MOVE_ANTS: bool = true; // default true
+
 /*
 points = []
 total = 0

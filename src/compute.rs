@@ -180,16 +180,6 @@ fn compute_ant_directions(
                 rayon::iter::repeat(ant).zip(points)
         });
 
-        /*let old_filtered_ant_point_pairs =
-        ant_point_pairs.map(|ant_iter| {
-                ant_iter.filter(|pair| {
-                        let (ant, p) = pair;
-                        let (p_x, p_y, _) =
-                                (p[0], p[1], p[2]);
-                        !is_oob((p_x + ant.x).round_ties_even(), (p_y + ant.y).round_ties_even())
-                })
-        });*/
-
         let filtered_ant_point_pairs =
                 ant_point_pairs.map(|ant_iter| {
                         ant_iter.map(|pair| {
@@ -197,15 +187,13 @@ fn compute_ant_directions(
                                 let (p_x, p_y, mut magnitude) =
                                         (p[0], p[1], p[2]);
                                 if is_oob(
-                                        (p_x + ant.x)
-                                                .round_ties_even(),
-                                        (p_y + ant.y)
-                                                .round_ties_even(),
+                                        p_x + ant.x,
+                                        p_y + ant.y,
                                 ) {
                                         // magnitude should never be = 0
                                         // magnitude = -magnitude*10.0_f64.powi(9);
-                                        magnitude = magnitude
-                                                * 10.0_f64.powi(9);
+                                        //magnitude = magnitude
+                                        //* 10.0_f64.powi(9);
                                 }
                                 (ant, [p_x, p_y, magnitude])
                         })
@@ -241,17 +229,17 @@ fn compute_ant_directions(
                         
                         ant_iter.map_with(
                                 s,
-                                |sum,pair| {
-                                        let (ant, p) = pair;
+                                |sum,pair| 
+                                {
+                                        
+                                        let (ant,mut p) = pair;
                                         
                                         // correctly gets dy and dx
                                         let dy = p[1]-ant.y;
                                         let dx = p[0]-ant.x;
 
                                         if dy==0.0 && dx ==0.0 {
-                                                return (0.0,0.0,p[2] / *sum * old[p[0]
-                                                                as usize]
-                                                                [p[1]as usize])
+                                                return (0.0,0.0,0.0)
                                         }
                                         
                                         let mut angle:f64 = 0.0;
@@ -263,7 +251,7 @@ fn compute_ant_directions(
                                                                 as usize];
                                         } else {
                                                 // this is breaking something
-                                                // p[2] = 1.0
+                                                p[2] = 0.0
                                         }
 
                                         if dx !=0.0 {
@@ -307,16 +295,23 @@ fn compute_ant_directions(
                                         *sy += pending_change_y;
                                 }
                         });
-
+                let sx_result = *(sx.borrow());
+                let sy_result = *(sy.borrow());
+                // prevent empty zones causing problems
+                if !sx_result.is_normal() & !sy_result.is_normal() {
+                        return (f64::NAN, f64::NAN)
+                }
                 let angle =
-                        (*(sy.borrow())) / (*(sx.borrow())).atan();
+                        (sy_result / sx_result).atan();
+                debug!("(sx,sy,angle): ({},{},{})",sx_result,sy_result,angle);
                 if angle.is_normal() {
                         (angle.cos(), angle.sin())
                 } else if angle == 0.0 {
                         (1.0, 0.0)
-                } else if *sx.borrow() == 0.0 {
-                        (0.0, (*sy.borrow()).signum())
+                } else if sx_result == 0.0 {
+                        (0.0, sy_result)
                 } else {
+                        warn!("unreachable case reached");
                         (f64::NAN, f64::NAN)
                 }
         });
@@ -325,6 +320,9 @@ fn compute_ant_directions(
                 .zip(velocity_vectors.collect::<Vec<(f64, f64)>>())
                 .map(|pair| {
                         let (ant, (vx, vy)) = pair;
+                        if vx.is_nan()|vy.is_nan() {
+                                return ant.clone()
+                        };
                         let momentum = 2.0_f64.powi(0);
                         let new_vx = (vx
                                 + (momentum - 1.0) * ant.vx)
@@ -464,7 +462,6 @@ fn move_ants_by_n(
                 constants::DIMENTIONS[1] as usize],
         n: f64,
 ) -> Vec<ant::Ant> {
-        info!("{:?}", ants);
         let new_cords = ants
                 .iter_mut()
                 .map(|ant| move_ant_by_n(ant.clone(), walls, n));
@@ -534,6 +531,7 @@ pub fn init_logging(ants: Vec<ant::Ant>) {
 #[instrument(skip(vec_walls, vec_pheromones), level = "debug")]
 pub fn tick_n(
         n: i32,
+        clock:i32,
         mut ants: Vec<ant::Ant>,
         vec_walls: Vec<wall::Wall>,
         vec_pheromones: Vec<Vec<f64>>,
@@ -557,8 +555,8 @@ pub fn tick_n(
                         .try_into()
                         .unwrap();
 
-        for i in 0..n {
-                (ants, pheromones) = tick(ants, walls, pheromones)?;
+        for i in clock..(n+clock) {
+                (ants, pheromones) = tick(ants, walls, pheromones,i)?;
         }
         Ok((
                 ants,
@@ -577,6 +575,7 @@ pub fn tick(
                 constants::DIMENTIONS[1] as usize],
         vec_pheromones: [[f64; constants::DIMENTIONS[0] as usize];
                 constants::DIMENTIONS[1] as usize],
+        clock: i32,
 ) -> PyResult<(
         Vec<ant::Ant>,
         [[f64; constants::DIMENTIONS[0] as usize];
@@ -595,62 +594,77 @@ pub fn tick(
                         .try_into()
                         .unwrap();
 
-        ants = compute_ant_directions(ants, pheromones);
-        pheromones = update_pheremones(pheromones);
-        pheromones = place_pheremones(ants.clone(), pheromones);
+        if constants::COMPUTE_ANT_DIRECTIONS {
+                ants = compute_ant_directions(ants, pheromones);
+        }
+        if constants::UPDATE_PHEREMONES&& clock%10==0{
+                pheromones = update_pheremones(pheromones);
+        }
+        if constants::ANT_PLACE_PHEREMONES {
+                pheromones = place_pheremones(ants.clone(), pheromones);
+        }
 
         // degrade
-        ants = ants.clone().par_iter().cloned().map(|mut ant|
-                {
-                        let new = (1.0/ant.trail_conc)+0.0;
-                        if new.is_normal() {
-                                ant.trail_conc = 1.0/new;
+        if constants::DEGRADE_PHEROMONES {
+                ants = ants.clone().par_iter().cloned().map(|mut ant|
+                        {
+                                let new = (1.0/ant.trail_conc)+1.0;
+                                if new.is_normal() {
+                                        ant.trail_conc = 1.0/new;
+                                }
+                                ant
                         }
-                        ant
-                }
-        )
-        .map(
-                |mut ant| {
-                        if ant.state == ant::AntState::MovingAwayFromFlag {
-                                let (x,y) = ant.flag;
-                                let (dx,dy) = (x-ant.x,y-ant.y);
-                                let angle = (dy/dx).atan();
+                ).collect()
+        }
+        if constants::MOVE_AWAY_FROM_FLAG {
+                ants = ants.clone()
+                .par_iter()
+                .cloned()
+                .map(
+                        |mut ant| {
+                                if ant.state == ant::AntState::MovingAwayFromFlag {
+                                        let (x,y) = ant.flag;
+                                        let (dx,dy) = (x-ant.x,y-ant.y);
+                                        let angle = (dy/dx).atan();
+                                        ant.vx = angle.cos();
+                                        ant.vy = angle.sin();
+                                }
+                                ant
+                        }
+                )
+                // correct if bad times
+                .map(|mut ant| {
+                        if ant.flag_timer!=0 {
+                                ant.flag_timer-=1;
+                                return ant;
+                        }
+                        ant.flag_timer = constants::FLAG_WAIT;
+                        if ant.state==ant::AntState::MovingAwayFromFlag {
+                                // change when food is added
+                                ant.state = ant::AntState::SearchingForFood;
+                                return ant;
+                        }
+        
+                        let (x,y) = ant.flag;
+                        let (dx,dy) = (x-ant.x,y-ant.y);
+                        let distance = ((dx).powi(2) + (dy).powi(2)).sqrt();
+                        if distance < 4.0 {
+                                ant.state = ant::AntState::MovingAwayFromFlag;
+                                let angle = (dy/dx).atan()+rand::random_range(-std::f64::consts::PI/8.0..std::f64::consts::PI/0.8);
                                 ant.vx = angle.cos();
                                 ant.vy = angle.sin();
-                        }
+                                // dont path and instead roll out in a different direction for a bit
+                        } else {
+                                ant.flag= (ant.x,ant.y);
+                        };
                         ant
-                }
-        )
-        // correct if bad times
-        .map(|mut ant| {
-                if ant.flag_timer!=0 {
-                        ant.flag_timer-=0;
-                        return ant;
-                }
-                ant.flag_timer = constants::FLAG_WAIT;
-                if ant.state==ant::AntState::MovingAwayFromFlag {
-                        // change when food is added
-                        ant.state = ant::AntState::SearchingForFood;
-                        return ant;
-                }
-
-                let (x,y) = ant.flag;
-                let (dx,dy) = (x-ant.x,y-ant.y);
-                let distance = ((dx).powi(2) + (dy).powi(2)).sqrt();
-                if distance < 4.0 {
-                        ant.state = ant::AntState::MovingAwayFromFlag;
-                        let angle = (dy/dx).atan()+rand::random_range(-std::f64::consts::PI/8.0..std::f64::consts::PI/0.8);
-                        ant.vx = angle.cos();
-                        ant.vy = angle.sin();
-                        // dont path and instead roll out in a different direction for a bit
-                } else {
-                        ant.flag= (ant.x,ant.y);
-                };
-                ant
-        }).collect();
+                }).collect();
+        }
 
         // problem
-        ants = move_ants_by_n(ants, walls, constants::MOVE_SPEED);
+        if constants::MOVE_ANTS {
+                ants = move_ants_by_n(ants, walls, constants::MOVE_SPEED);
+        }
 
         Ok((ants, pheromones))
 }
