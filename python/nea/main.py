@@ -12,9 +12,10 @@ class Program:
 
         def __init__(self):
                 # temp:
-                self.walls = [(0,0),(0,2),(1,2),(3,2),(5,2),(9,2)]
+                # self.walls = [(0,0),(0,2),(1,2),(3,2),(5,2),(9,2)]
+                self.walls = [(0,0),(2,0),(3,0),(0,2)]
                 self.ants = []
-                self.ants.append(Ant(10,10))
+                self.ants.append(Ant(37,3))
                 
                 # Initialize Pygame
                 pygame.init()
@@ -52,6 +53,7 @@ class Program:
                                 self.clock.tick(60)
                         except:
                                 self.settings.save(SETTING_FILE_PATH)
+                                print(self.__dict__)
                                 raise
 
                 # Quit Pygame

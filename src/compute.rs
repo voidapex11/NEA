@@ -142,7 +142,7 @@ fn update_pheremones(
 }
 
 /// ticks the pathfinding for a vector of ants
-#[instrument(skip_all, level = "debug")]
+#[instrument(skip(old), level = "debug")]
 fn compute_ant_directions(
         mut ants: Vec<ant::Ant>,
         old: [[f64; constants::DIMENTIONS[0] as usize];
@@ -295,8 +295,11 @@ fn compute_ant_directions(
                                         *sy += pending_change_y;
                                 }
                         });
-                let sx_result = *(sx.borrow());
-                let sy_result = *(sy.borrow());
+
+                // intentionaly swapiing x and y just in case
+                let sx_result = *(sy.borrow());
+                let sy_result = *(sx.borrow());
+
                 // prevent empty zones causing problems
                 if !sx_result.is_normal() & !sy_result.is_normal() {
                         return (f64::NAN, f64::NAN)
@@ -519,7 +522,7 @@ pub fn init_logging(ants: Vec<ant::Ant>) {
         //.flatten_event(true)
         let thing = tracing_subscriber::registry()
                 .with(std_out_log
-                        .with_filter(filter::LevelFilter::WARN)
+                        //.with_filter(filter::LevelFilter::WARN)
                         .and_then(file_log)
                         .with_filter(filter))
                 .try_init()

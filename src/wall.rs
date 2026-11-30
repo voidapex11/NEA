@@ -1,4 +1,5 @@
 use crate::constants;
+use crate::compute::is_oob;
 use pyo3::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -17,13 +18,17 @@ pub fn walls_to_mask(
                 [[false; constants::DIMENTIONS[0] as usize];
                         constants::DIMENTIONS[1] as usize],
         ));
-        walls.iter().for_each(|wall| {
+        walls.iter()
+        .filter(|wall| {
+                !is_oob(wall.x.into(), wall.y.into())
+        })
+        .for_each(|wall| {
                 (*output.borrow_mut())[wall.x as usize]
                         [wall.y as usize] = true
         });
         <RefCell<
                 [[bool; constants::DIMENTIONS[0] as usize];
                         constants::DIMENTIONS[1] as usize],
-        > as Clone>::clone(&output)
+        > as Clone>::clone(&*output)
         .into_inner()
 }

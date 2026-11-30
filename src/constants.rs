@@ -1,6 +1,6 @@
 static SCREEN_DIMENTIONS: [i32; 2] = [1920 / 2, 1200 / 2];
-pub static DIMENTIONS: [i32; 2] = [40, 40];
-//        [SCREEN_DIMENTIONS[0] / 10, SCREEN_DIMENTIONS[1] / 10];
+pub static DIMENTIONS: [i32; 2] = //[40, 40];
+        [SCREEN_DIMENTIONS[0] / 10, SCREEN_DIMENTIONS[1] / 10];
 pub static MOVE_SPEED: f64 = 1.0;
 pub static FLAG_WAIT: i32 = 20;
 use pyo3::prelude::*;
@@ -13,7 +13,7 @@ pub static COMPUTE_ANT_DIRECTIONS: bool = true; // default true
 pub static UPDATE_PHEREMONES: bool = true; // default true
 pub static ANT_PLACE_PHEREMONES: bool = true; // default true
 pub static DEGRADE_PHEROMONES: bool = false; // default false
-pub static MOVE_AWAY_FROM_FLAG: bool = false; // default false
+pub static MOVE_AWAY_FROM_FLAG: bool = true; // default false
 pub static MOVE_ANTS: bool = true; // default true
 
 /*

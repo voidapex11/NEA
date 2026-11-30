@@ -37,7 +37,7 @@ class Ant:
         state = nea.AntState.SearchingForFood
 
         # negative as normal ants should move away
-        trail_conc = 1.0
+        trail_conc = -1.0
         
         def __init__(self, x:float, y:float):
                 self.x = float(x)
@@ -66,8 +66,8 @@ class Ant:
                 width = screen_width / WIDTH
                 height = screen_height / HEIGHT
                 rect = pygame.Rect(
-                        width * self.x + SMALL,
-                        height * self.y + SMALL,
+                        width * self.y + SMALL,
+                        height * self.x + SMALL,
                         width - 3 * SMALL,
                         height - 3 * SMALL,
                 )
@@ -220,7 +220,7 @@ class RenderState(State):
 
         def draw(self, program):
                 # background
-                #program.screen.fill((255, 255, 255))
+                program.screen.fill((0, 0, 0))
 
                 self.draw_pheromones(program)
 
@@ -236,9 +236,9 @@ class RenderState(State):
                 pygame.display.flip()
         
         def draw_pheromones(self,program):
-                for x in range(len(program.pheromones)):
-                        for y in range(len(program.pheromones[0])):
-                                self.draw_pheromone(program,x,y,program.pheromones[x][y])
+                for y in range(len(program.pheromones)):
+                        for x in range(len(program.pheromones[0])):
+                                self.draw_pheromone(program,x,y,program.pheromones[y][x])
 
         def draw_pheromone(self, program,x,y,magnitude):
                 screen_width, screen_height = SCREEN_DIMENTIONS
