@@ -15,7 +15,8 @@ pub static ANT_PLACE_PHEREMONES: bool = true; // default true
 pub static DEGRADE_PHEROMONES: bool = false; // default false
 pub static MOVE_AWAY_FROM_FLAG: bool = true; // default false
 pub static MOVE_ANTS: bool = true; // default true
-
+pub static ANT_MOMENTUM: bool = false;
+pub static MOMENTUM_FACTOR: f64 = 2.0;
 /*
 points = []
 total = 0

@@ -208,7 +208,7 @@ class RenderState(State):
 
         def tick_draw_ant_tool(self, program):
                 x, y = self.get_mouse_grid_ref()
-                ant = Ant(x, y)
+                ant = Ant(y, x)
                 if ant not in program.ants:
                         program.ants.append(ant)
 

@@ -1,5 +1,5 @@
 import pygame
-from constants import SCREEN_DIMENTIONS, SETTING_FILE_PATH
+from constants import SCREEN_DIMENTIONS, SETTING_FILE_PATH, DIMENTIONS
 from menu import MenuState
 from render import RenderState, Ant
 from settings import SettingManager
@@ -15,7 +15,7 @@ class Program:
                 # self.walls = [(0,0),(0,2),(1,2),(3,2),(5,2),(9,2)]
                 self.walls = [(0,0),(2,0),(3,0),(0,2)]
                 self.ants = []
-                self.ants.append(Ant(37,3))
+                self.ants.append(Ant(DIMENTIONS[0]//2,DIMENTIONS[1]//2))
                 
                 # Initialize Pygame
                 pygame.init()
@@ -53,7 +53,7 @@ class Program:
                                 self.clock.tick(60)
                         except:
                                 self.settings.save(SETTING_FILE_PATH)
-                                print(self.__dict__)
+                                #print(self.__dict__)
                                 raise
 
                 # Quit Pygame
